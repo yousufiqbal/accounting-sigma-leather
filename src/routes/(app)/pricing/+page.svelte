@@ -368,7 +368,17 @@
 									: `¥${(r.yuan / 100).toLocaleString('en', { maximumFractionDigits: 2 })}`}</Table.Cell
 							>
 							<Table.Cell class="text-right">
-								{#if r.cost > 0}
+								{#if r.incoming}
+									<a
+										href="/purchases/{r.incoming.batchId}"
+										class="inline-block rounded px-1.5 py-0.5 text-right hover:bg-accent"
+										title="Landed cost per piece on purchase {r.incoming
+											.ref} (not arrived yet) — open the purchase"
+									>
+										<Money paisa={r.cost} />
+										<div class="text-xs text-muted-foreground">incoming</div>
+									</a>
+								{:else if r.cost > 0}
 									<button
 										type="button"
 										class="rounded px-1.5 py-0.5 text-right hover:bg-accent"

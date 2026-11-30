@@ -1,6 +1,7 @@
 import { fail } from '@sveltejs/kit';
-import { asc, eq, sql } from 'drizzle-orm';
+import { asc, desc, eq, inArray, sql } from 'drizzle-orm';
 import { db, schema } from '#lib/server/db/index.js';
+import { loadBatch } from '#lib/server/stock.js';
 import {
 	getPricingSettings,
 	marginFor,
@@ -80,12 +81,39 @@ export const load: PageServerLoad = async ({ url }) => {
 		group by l.variant_id`)) as { id: string; sold: number; returned: number }[];
 	const salesBy = new Map(sales.map((s) => [s.id, s]));
 
-	const rows = variants.map((x) => {
+	/**
+	 * Items with no cost yet that are on a purchase still on its way (purchased, not arrived):
+	 * use that purchase's landed cost per piece (goods + transport + extras, as the purchase page
+	 * shows it) so they can be priced before they arrive. Newest purchase wins.
+	 */
+	const incoming = new Map<string, { cost: number; batchId: string; ref: string }>();
+	const noCost = new Set(variants.filter((x) => x.cost <= 0).map((x) => x.id));
+	if (noCost.size) {
+		const open = await db
+			.select({ id: schema.importBatches.id })
+			.from(schema.importBatches)
+			.where(inArray(schema.importBatches.status, ['paid', 'landing']))
+			.orderBy(
+				desc(sql`coalesce(${schema.importBatches.paidOn}, ${schema.importBatches.createdAt})`)
+			);
+		for (const { id } of open) {
+			const b = await loadBatch(id);
+			if (!b) continue;
+			for (const l of b.lines)
+				if (noCost.has(l.variantId) && !incoming.has(l.variantId) && l.landed > 0)
+					incoming.set(l.variantId, { cost: l.landed, batchId: id, ref: b.batch.ref });
+		}
+	}
+
+	const rows = variants.map((y) => {
+		const inc = y.cost <= 0 ? incoming.get(y.id) : undefined;
+		const x = inc ? { ...y, cost: inc.cost, costSource: 'incoming' as const } : y;
 		const s = salesBy.get(x.id);
 		const profit = x.cost > 0 ? profitPerUnit(x.price, x.cost) : null;
 		const { purchaseYuan, openingYuan, ...rest } = x;
 		return {
 			...rest,
+			incoming: inc ? { batchId: inc.batchId, ref: inc.ref } : null,
 			yuan: x.isBundle ? null : (purchaseYuan ?? openingYuan),
 			yuanFrom: purchaseYuan !== null ? ('purchase' as const) : ('opening' as const),
 			sold: s?.sold ?? 0,
