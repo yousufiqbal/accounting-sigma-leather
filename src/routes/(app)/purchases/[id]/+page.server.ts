@@ -53,7 +53,8 @@ export const load: PageServerLoad = async ({ params }) => {
 					productId: v.productId,
 					position: v.position,
 					imageUrl: v.imageUrl,
-					weightG: v.weightG
+					weightG: v.weightG,
+					status: v.status
 				})
 				.from(v)
 				.where(

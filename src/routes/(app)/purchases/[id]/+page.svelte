@@ -708,6 +708,9 @@
 										<div class="truncate font-medium">
 											{l.variant?.productTitle ?? 'Deleted product'}
 										</div>
+										{#if l.variant?.status === 'DELETED'}
+											<div class="text-xs text-danger">Deleted in Shopify — remove or replace</div>
+										{/if}
 										<div class="truncate text-xs text-muted-foreground">
 											{l.variant?.variantTitle ?? ''}{l.variant?.variantTitle && l.variant?.sku
 												? ' · '

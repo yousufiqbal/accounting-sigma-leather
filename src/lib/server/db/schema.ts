@@ -36,7 +36,7 @@ export const variants = sqliteTable(
 		variantTitle: text('variant_title'),
 		sku: text('sku'),
 		inventoryItemId: text('inventory_item_id'),
-		status: text('status'), // ACTIVE / DRAFT / ARCHIVED
+		status: text('status'), // ACTIVE / DRAFT / ARCHIVED (Shopify) or DELETED (gone from Shopify, set by sync)
 		weightG: integer('weight_g'),
 		imageUrl: text('image_url'),
 		/** Shopify bundle (requiresComponents): stock/cost come from its component products. */

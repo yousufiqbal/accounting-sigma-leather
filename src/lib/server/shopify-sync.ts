@@ -150,10 +150,23 @@ export function syncVariants(stockAnchor?: string) {
 			count += batch.length;
 			after = d.productVariants.pageInfo.hasNextPage ? d.productVariants.pageInfo.endCursor : null;
 		} while (after);
+		// Variants Shopify no longer returns were deleted there. Keep the rows (old orders and
+		// purchases point at them) but mark them DELETED so every ACTIVE-only list drops them.
+		// Guard: only after a complete pull that returned something.
+		const deleted = count
+			? await db.run(
+					sql`update variants set status = 'DELETED', updated_at = ${now}
+						where coalesce(shopify_synced_at, '') < ${now} and coalesce(status, '') <> 'DELETED'`
+				)
+			: null;
 		await syncBundleComponents(bundleIds);
 		await recomputeCosts(); // weights / Shopify costs may have changed (also bundle costs)
 		const stock = await recordStockChanges(before, afterOnHand, stockAnchor ?? now);
-		return { variants: count, stockChanges: stock.changes };
+		return {
+			variants: count,
+			stockChanges: stock.changes,
+			variantsDeleted: deleted?.rowsAffected ?? 0
+		};
 	});
 }
 
