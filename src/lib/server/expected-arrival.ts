@@ -68,10 +68,7 @@ export async function syncExpectedArrival(variantIds: string[]) {
 		await ensureDefinition();
 		const ok: typeof changes = [];
 		let failed = 0;
-		const sets = changes.filter((c) => c.to);
-		const clears = changes.filter((c) => !c.to);
-		for (let i = 0; i < sets.length; i += 25) {
-			const chunk = sets.slice(i, i + 25);
+		const pushSet = async (chunk: typeof changes) => {
 			const d = await shopifyGql<{ metafieldsSet: { userErrors: { message: string }[] } }>(
 				`mutation($m: [MetafieldsSetInput!]!) { metafieldsSet(metafields: $m) { userErrors { message } } }`,
 				{
@@ -84,11 +81,9 @@ export async function syncExpectedArrival(variantIds: string[]) {
 					}))
 				}
 			).catch(() => null);
-			if (d && !d.metafieldsSet.userErrors.length) ok.push(...chunk);
-			else failed += chunk.length;
-		}
-		for (let i = 0; i < clears.length; i += 25) {
-			const chunk = clears.slice(i, i + 25);
+			return !!d && !d.metafieldsSet.userErrors.length;
+		};
+		const pushClear = async (chunk: typeof changes) => {
 			const d = await shopifyGql<{ metafieldsDelete: { userErrors: { message: string }[] } }>(
 				`mutation($m: [MetafieldIdentifierInput!]!) { metafieldsDelete(metafields: $m) { userErrors { message } } }`,
 				{
@@ -99,8 +94,25 @@ export async function syncExpectedArrival(variantIds: string[]) {
 					}))
 				}
 			).catch(() => null);
-			if (d && !d.metafieldsDelete.userErrors.length) ok.push(...chunk);
-			else failed += chunk.length;
+			return !!d && !d.metafieldsDelete.userErrors.length;
+		};
+		// Shopify rejects a whole chunk when one variant is bad (e.g. deleted in Shopify), so a
+		// failed chunk is retried one by one — one bad variant must not block the others.
+		for (const [list, push] of [
+			[changes.filter((c) => c.to), pushSet],
+			[changes.filter((c) => !c.to), pushClear]
+		] as const) {
+			for (let i = 0; i < list.length; i += 25) {
+				const chunk = list.slice(i, i + 25);
+				if (await push(chunk)) {
+					ok.push(...chunk);
+					continue;
+				}
+				for (const c of chunk) {
+					if (await push([c])) ok.push(c);
+					else failed++;
+				}
+			}
 		}
 		for (let i = 0; i < ok.length; i += 100) {
 			const stmts = ok.slice(i, i + 100).map((c) =>
