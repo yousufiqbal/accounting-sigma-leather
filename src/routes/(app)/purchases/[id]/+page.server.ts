@@ -11,6 +11,7 @@ import {
 } from '#lib/server/stock.js';
 import { purchaseVariantIds, syncExpectedArrival } from '#lib/server/expected-arrival.js';
 import { getLead } from '#lib/server/restock.js';
+import { getPricingSettings, suggestedPrice } from '#lib/server/pricing.js';
 import type { Actions, PageServerLoad } from './$types';
 
 const v = schema.variants;
@@ -54,7 +55,8 @@ export const load: PageServerLoad = async ({ params }) => {
 					position: v.position,
 					imageUrl: v.imageUrl,
 					weightG: v.weightG,
-					status: v.status
+					status: v.status,
+					price: v.price
 				})
 				.from(v)
 				.where(
@@ -93,6 +95,7 @@ export const load: PageServerLoad = async ({ params }) => {
 		at: c.createdAt,
 		...(JSON.parse(c.summary) as { lines: string[]; shopifyFixed: boolean })
 	}));
+	const pricing = await getPricingSettings();
 	return {
 		corrections,
 		lead: await getLead(),
@@ -100,7 +103,14 @@ export const load: PageServerLoad = async ({ params }) => {
 		costs: b.costs,
 		totals: b.totals,
 		shipment: b.shipment,
-		lines: newestFirst(b.lines.map((l) => ({ ...l, variant: byId.get(l.variantId) ?? null }))),
+		lines: newestFirst(
+			b.lines.map((l) => ({
+				...l,
+				variant: byId.get(l.variantId) ?? null,
+				/** Sale price suggested from this purchase's landed cost × the Pricing markup. */
+				suggested: suggestedPrice(l.landed, pricing.multiplier)
+			}))
+		),
 		// Draft/archived products are leftovers, and bundles are bought as their components.
 		options: options
 			.filter((o) => o.status === 'ACTIVE' && !o.isBundle)

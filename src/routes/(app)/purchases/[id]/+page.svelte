@@ -125,6 +125,62 @@
 		else edits[l.id] = next;
 	}
 
+	/** Sale price (Shopify) per line, typed in Rs; only changed ones are kept. Not part of the purchase. */
+	let salePrices = $state<Record<string, string>>({});
+	const saleOriginal = (l: Line) => (l.variant?.price ? String(l.variant.price / 100) : '');
+	const saleCur = (l: Line) => salePrices[l.id] ?? saleOriginal(l);
+	function setSale(l: Line, value: string) {
+		if (value.trim() === saleOriginal(l)) delete salePrices[l.id];
+		else salePrices[l.id] = value;
+	}
+	/** Valid price changes, one per variant (paisa). */
+	const saleChanges = $derived.by(() => {
+		const out = new Map<string, number>();
+		for (const l of data.lines) {
+			const typed = salePrices[l.id];
+			if (typed === undefined || !l.variant) continue;
+			const paisa = Math.round(Number(typed.replace(/,/g, '')) * 100);
+			if (Number.isInteger(paisa) && paisa > 0 && paisa !== l.variant.price)
+				out.set(l.variantId, paisa);
+		}
+		return [...out].map(([id, price]) => ({ id, price }));
+	});
+	const saleInvalid = $derived(
+		Object.entries(salePrices).filter(([, x]) => !(Number(x.replace(/,/g, '')) > 0)).length
+	);
+	async function saveSalePrices() {
+		const n = saleChanges.length;
+		const ok = await ask({
+			title: `Change ${n} ${n === 1 ? 'price' : 'prices'} in Shopify?`,
+			description: 'The selling price changes on the store straight away.',
+			confirmLabel: 'Change prices'
+		});
+		if (!ok) return;
+		busy = 'sale';
+		try {
+			const res = await fetch('/pricing/push', {
+				method: 'POST',
+				headers: { 'content-type': 'application/json' },
+				body: JSON.stringify(saleChanges)
+			});
+			if (!res.ok) {
+				await notice({ title: 'Prices not changed', description: await res.text() });
+				return;
+			}
+			const r = (await res.json()) as { doneIds: string[]; failedIds: string[] };
+			const done = new Set(r.doneIds);
+			for (const l of data.lines) if (done.has(l.variantId)) delete salePrices[l.id];
+			await invalidateAll();
+			if (r.failedIds.length)
+				await notice({
+					title: `${r.failedIds.length} ${r.failedIds.length === 1 ? 'price' : 'prices'} failed`,
+					description: `${r.doneIds.length} changed in Shopify. Try the rest again.`
+				});
+		} finally {
+			busy = null;
+		}
+	}
+
 	const STATUS = {
 		draft: { tone: 'muted', label: 'draft' },
 		paid: { tone: 'info', label: 'purchased · incoming' },
@@ -227,7 +283,7 @@
 	 * Unsaved item or transport changes: closing/reloading the tab asks first (browser prompt),
 	 * and leaving to another page in the panel asks with our own dialog.
 	 */
-	const unsaved = $derived(!!dirty || shipDirty);
+	const unsaved = $derived(!!dirty || shipDirty || Object.keys(salePrices).length > 0);
 
 	// ─── Correct an arrived purchase ───
 	type Preview = {
@@ -353,7 +409,7 @@
 		if (type === 'leave' || !to) return;
 		ask({
 			title: 'Leave without saving?',
-			description: 'Your item or transport changes on this purchase are not saved yet.',
+			description: 'Your item, transport or sale price changes on this purchase are not saved yet.',
 			confirmLabel: 'Leave',
 			destructive: true
 		}).then((ok) => {
@@ -661,6 +717,20 @@
 					{/if}
 				</Card.Description>
 			</div>
+			{#if saleChanges.length || saleInvalid}
+				<div class="ml-auto flex items-center gap-2">
+					{#if saleInvalid}<span class="text-xs text-danger"
+							>{saleInvalid} sale {saleInvalid === 1 ? 'price' : 'prices'} not a number</span
+						>{/if}
+					<Button variant="ghost" size="sm" onclick={() => (salePrices = {})}>Discard</Button>
+					<Button
+						variant="secondary"
+						disabled={!saleChanges.length || !!busy}
+						onclick={saveSalePrices}
+						>{busy === 'sale' ? 'Updating…' : `Update prices (${saleChanges.length})`}</Button
+					>
+				</div>
+			{/if}
 			{#if !locked}
 				<Button onclick={() => (pickerOpen = true)}><Plus /> Add products</Button>
 				<form
@@ -687,7 +757,14 @@
 						<Table.Head class="text-right">Transport</Table.Head>
 						<Table.Head class="text-right">Landed / pc</Table.Head>
 						<Table.Head class="text-right">{locked ? 'Cost before' : 'Current cost'}</Table.Head>
-						<Table.Head class="pr-6 text-right">Line total</Table.Head>
+						<Table.Head
+							class={['text-right', locked ? 'pr-6' : 'pr-2']}
+							title="Selling price in Shopify — change it here to update the store"
+							>Price</Table.Head
+						>
+						{#if !locked}<Table.Head class="w-10 pr-6 pl-0"
+								><span class="sr-only">Remove</span></Table.Head
+							>{/if}
 					</Table.Row>
 				</Table.Header>
 				<Table.Body>
@@ -802,37 +879,66 @@
 										muted
 									/>{:else}—{/if}
 							</Table.Cell>
-							<Table.Cell class="pr-6 text-right">
-								<div class="flex items-center justify-end gap-1">
-									<Money paisa={l.landed * l.qty} />
-									{#if !locked}
-										<form
-											method="POST"
-											action={formAction('remove')}
-											use:enhance={async (input) => {
-												const ok = await ask({
-													title: 'Remove this item?',
-													description: `${l.variant?.productTitle ?? 'Item'}${l.variant?.variantTitle ? ` — ${l.variant.variantTitle}` : ''} · ${l.qty} pcs`,
-													confirmLabel: 'Remove',
-													destructive: true
-												});
-												if (!ok) return input.cancel();
-												return act('remove')();
-											}}
-										>
-											<input type="hidden" name="itemId" value={l.id} />
-											<Button type="submit" size="icon-sm" variant="ghost" aria-label="Remove"
-												><Trash /></Button
-											>
-										</form>
-									{/if}
+							<Table.Cell class={['text-right', locked ? 'pr-6' : 'pr-2']}>
+								<div class="flex items-start justify-end gap-1">
+									{#if l.variant && l.variant.status !== 'DELETED'}
+										{@const sv = saleCur(l)}
+										<div class="grid justify-items-end gap-0.5">
+											<Input
+												value={sv}
+												oninput={(ev) => setSale(l, ev.currentTarget.value)}
+												inputmode="decimal"
+												placeholder={l.suggested ? String(l.suggested / 100) : 'Rs'}
+												class={[
+													'h-8 w-24 text-right',
+													salePrices[l.id] !== undefined && 'border-warning',
+													salePrices[l.id] !== undefined && !(liveNum(sv) > 0) && 'border-danger'
+												]}
+												aria-label="Selling price in Shopify"
+												data-col="sale"
+												onkeydown={nextRow}
+											/>
+											{#if l.suggested && l.suggested !== l.variant.price && String(l.suggested / 100) !== sv}
+												<button
+													type="button"
+													class="text-xs text-muted-foreground hover:text-foreground hover:underline"
+													title="Landed cost × your Pricing markup, ending in 99"
+													onclick={() => setSale(l, String(l.suggested! / 100))}
+													>suggested {formatRs(l.suggested)}</button
+												>
+											{/if}
+										</div>
+									{:else}—{/if}
 								</div>
 							</Table.Cell>
+							{#if !locked}
+								<Table.Cell class="w-10 pr-6 pl-0 text-right">
+									<form
+										method="POST"
+										action={formAction('remove')}
+										use:enhance={async (input) => {
+											const ok = await ask({
+												title: 'Remove this item?',
+												description: `${l.variant?.productTitle ?? 'Item'}${l.variant?.variantTitle ? ` — ${l.variant.variantTitle}` : ''} · ${l.qty} pcs`,
+												confirmLabel: 'Remove',
+												destructive: true
+											});
+											if (!ok) return input.cancel();
+											return act('remove')();
+										}}
+									>
+										<input type="hidden" name="itemId" value={l.id} />
+										<Button type="submit" size="icon-sm" variant="ghost" aria-label="Remove"
+											><Trash /></Button
+										>
+									</form>
+								</Table.Cell>
+							{/if}
 						</Table.Row>
 					{:else}
 						<Table.Row>
 							<Table.Cell
-								colspan={showSerial ? 11 : 10}
+								colspan={10 + (showSerial ? 1 : 0) + (locked ? 0 : 1)}
 								class="py-10 text-center text-muted-foreground">No items yet.</Table.Cell
 							>
 						</Table.Row>
@@ -858,6 +964,7 @@
 							<Table.Cell></Table.Cell>
 							<Table.Cell></Table.Cell>
 							<Table.Cell></Table.Cell>
+							{#if !locked}<Table.Cell></Table.Cell>{/if}
 						</Table.Row>
 					</Table.Footer>
 				{/if}
