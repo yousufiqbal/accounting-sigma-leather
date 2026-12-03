@@ -112,6 +112,10 @@ export const importBatches = sqliteTable('import_batches', {
 	transportSplit: text('transport_split', { enum: ['weight', 'value'] }),
 	/** Yuan purchases: supplier → forwarder shipping inside China (fen); null = none. */
 	chinaShipMinor: integer('china_ship_minor'),
+	/** Card / foreign-currency handling fee charged when paying, in US cents; null = none. */
+	cardFeeUsdCents: integer('card_fee_usd_cents'),
+	/** PKR per 1 USD × 10^4 for the card fee. */
+	cardFeeUsdRateX10000: integer('card_fee_usd_rate_x10000'),
 	/** Days from "ordered on" (paid_on) to expected arrival; drives the shop's "expected back" date. */
 	expectedDays: integer('expected_days'),
 	status: text('status', { enum: ['draft', 'paid', 'landing', 'landed'] })

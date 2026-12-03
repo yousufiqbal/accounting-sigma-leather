@@ -66,6 +66,8 @@ type Cost = typeof schema.batchCosts.$inferSelect;
  *   china     = supplier → forwarder shipping inside China (yuan, at the purchase rate),
  *               shared by weight (by value if not every item has a weight); counted in transport
  *   extra     = other shipment costs
+ *   fee       = card / foreign-currency handling fee (USD × its PKR rate), shared by goods value
+ *               (it is charged on the amount paid)
  * Transport and extras are split by weight (a fixed bill can choose goods value instead). When
  * not every item has a weight, by value — so no item ends up without a share; no value: by pieces.
  */
@@ -118,8 +120,16 @@ export function priceBatch(batch: Batch, items: Item[], costs: Cost[]) {
 					? 1 / units
 					: 0;
 
+	const feeTotal =
+		batch.cardFeeUsdCents && batch.cardFeeUsdRateX10000
+			? Math.round((batch.cardFeeUsdCents * batch.cardFeeUsdRateX10000) / 10_000)
+			: 0;
+	const feeShare = (goods: number) =>
+		goodsTotal > 0 ? goods / goodsTotal : units > 0 ? 1 / units : 0;
+
 	const out = items.map((it) => {
 		const goods = goodsCost(it.unitPriceForeignMinor, batch.currency, fx);
+		const fee = Math.round(feeTotal * safe(feeShare(goods)));
 		const forwarder =
 			ddpTotal === null
 				? ddpCost(it.unitWeightG, batch.ddpRatePerKg) // estimate until the box is weighed
@@ -127,7 +137,7 @@ export function priceBatch(batch: Batch, items: Item[], costs: Cost[]) {
 		const china = Math.round(chinaTotal * safe(chinaShare(it, goods)));
 		const ddp = forwarder + china; // the Transport column: both legs
 		const extra = Math.round(extraTotal * safe(share(it, goods)));
-		return { ...it, goods, china, ddp, extra, landed: goods + ddp + extra };
+		return { ...it, goods, china, ddp, extra, fee, landed: goods + ddp + extra + fee };
 	});
 	return {
 		lines: out,
@@ -138,6 +148,8 @@ export function priceBatch(batch: Batch, items: Item[], costs: Cost[]) {
 			/** Of which China shipping (supplier → forwarder). */
 			china: out.reduce((t, l) => t + l.china * l.qty, 0),
 			extra: extraTotal,
+			/** Card handling fee (Rs) as shared over the items. */
+			fee: out.reduce((t, l) => t + l.fee * l.qty, 0),
 			landed: out.reduce((t, l) => t + l.landed * l.qty, 0),
 			weightG: itemWeight
 		},
@@ -444,6 +456,9 @@ export type CorrectionInput = {
 		bill: number | null;
 		split: 'weight' | 'value';
 		china: number | null;
+		/** Card fee in USD and its PKR rate. */
+		fee: number | null;
+		feeRate: number | null;
 	} | null;
 };
 
@@ -486,6 +501,8 @@ export async function planCorrection(id: string, input: CorrectionInput) {
 		: {
 				...b.batch,
 				chinaShipMinor: s.china ? Math.round(s.china * 100) : null,
+				cardFeeUsdCents: s.fee ? Math.round(s.fee * 100) : null,
+				cardFeeUsdRateX10000: s.fee && s.feeRate ? Math.round(s.feeRate * 10_000) : null,
 				...(s.mode === 'fixed'
 					? { ddpTotal: Math.round((s.bill ?? 0) * 100), transportSplit: s.split }
 					: {
@@ -494,6 +511,8 @@ export async function planCorrection(id: string, input: CorrectionInput) {
 							ddpRatePerKg: Math.round(s.rate * 100)
 						})
 			};
+	if (batch2.cardFeeUsdCents && !batch2.cardFeeUsdRateX10000)
+		throw new Error('Enter the dollar rate for the card fee.');
 	const after = priceBatch(batch2, items2, b.costs);
 	if (!after.shipment.transportSet)
 		throw new Error('Enter the transport — per kg (rate and box weight) or a fixed bill.');
@@ -716,12 +735,16 @@ export async function applyCorrection(id: string, input: CorrectionInput, shopif
 					billedWeightG: b2.billedWeightG,
 					ddpRatePerKg: b2.ddpRatePerKg,
 					transportSplit: b2.transportSplit,
-					chinaShipMinor: b2.chinaShipMinor
+					chinaShipMinor: b2.chinaShipMinor,
+					cardFeeUsdCents: b2.cardFeeUsdCents,
+					cardFeeUsdRateX10000: b2.cardFeeUsdRateX10000
 				})
 				.where(eq(schema.importBatches.id, id))
 		);
 		if (p.totals.before.ddp !== p.totals.after.ddp)
 			summary.unshift(`Transport: Rs ${fmt(p.totals.before.ddp)} → Rs ${fmt(p.totals.after.ddp)}`);
+		if (p.totals.before.fee !== p.totals.after.fee)
+			summary.unshift(`Card fee: Rs ${fmt(p.totals.before.fee)} → Rs ${fmt(p.totals.after.fee)}`);
 	}
 	stmts.push(
 		db.insert(schema.batchCorrections).values({

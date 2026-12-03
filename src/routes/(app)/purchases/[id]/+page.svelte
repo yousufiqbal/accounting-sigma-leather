@@ -59,7 +59,14 @@
 				? String(data.shipment.ddpTotal / 100)
 				: '',
 		split: data.shipment.splitChosen,
-		china: b.chinaShipMinor ? String(b.chinaShipMinor / 100) : ''
+		china: b.chinaShipMinor ? String(b.chinaShipMinor / 100) : '',
+		fee: b.cardFeeUsdCents ? String(b.cardFeeUsdCents / 100) : '',
+		// The dollar rate: this purchase's, else the last one used (pre-filled for convenience).
+		feeRate: b.cardFeeUsdRateX10000
+			? String(b.cardFeeUsdRateX10000 / 10_000)
+			: data.lastUsdRate
+				? String(data.lastUsdRate / 10_000)
+				: ''
 	});
 	let shipEdit = $state<{
 		mode: ShipMode;
@@ -68,6 +75,8 @@
 		bill: string;
 		split: 'weight' | 'value';
 		china: string;
+		fee: string;
+		feeRate: string;
 	} | null>(null);
 	const ship = $derived(shipEdit ?? shipSaved);
 	/** Transport inputs show until it's applied; after that only on Edit (or while changed). */
@@ -105,6 +114,8 @@
 		shipEdit !== null &&
 			(shipEdit.mode !== shipSaved.mode ||
 				(num(shipEdit.china) ?? 0) !== (num(shipSaved.china) ?? 0) ||
+				(num(shipEdit.fee) ?? 0) !== (num(shipSaved.fee) ?? 0) ||
+				(!!num(shipEdit.fee) && num(shipEdit.feeRate) !== num(shipSaved.feeRate)) ||
 				(shipEdit.mode === 'fixed'
 					? num(shipEdit.bill) !== num(shipSaved.bill) || shipEdit.split !== shipSaved.split
 					: num(shipEdit.kg) !== num(shipSaved.kg) || num(shipEdit.rate) !== num(shipSaved.rate)))
@@ -264,6 +275,11 @@
 	const liveChina = $derived(isRmb ? (num(ship.china) ?? 0) : 0);
 	/** China shipping in Rs (live). */
 	const chinaRs = $derived(Math.round((liveChina * b.fxRateX10000) / 100));
+	/** Card handling fee in Rs (live): USD × dollar rate. */
+	const feeRs = $derived.by(() => {
+		const rs = Math.round((num(ship.fee) ?? 0) * (num(ship.feeRate) ?? 0) * 100);
+		return Number.isFinite(rs) ? rs : 0;
+	});
 	/** Items table: Enter → same column, next row (Shift+Enter → previous row). */
 	function nextRow(ev: KeyboardEvent) {
 		if (ev.key !== 'Enter') return;
@@ -849,7 +865,15 @@
 								</Table.Cell>
 							{/if}
 							<Table.Cell class="text-right"><Money paisa={l.goods} /></Table.Cell>
-							<Table.Cell class="text-right"><Money paisa={l.ddp} muted /></Table.Cell>
+							<Table.Cell class="text-right"
+								><Money paisa={l.ddp} muted />
+								{#if l.fee}<div
+										class="text-xs text-muted-foreground"
+										title="Share of the card handling fee (by price)"
+									>
+										+ {formatRs(l.fee)} card fee
+									</div>{/if}</Table.Cell
+							>
 							<Table.Cell class="text-right font-medium">
 								<Money paisa={l.landed} />
 								{@const jump = costJump(l)}
@@ -1014,6 +1038,8 @@
 					{#if !shipForm}
 						<!-- Applied: the figures only; Edit opens the form. -->
 						<input type="hidden" name="china" value={ship.china} />
+						<input type="hidden" name="fee" value={ship.fee} />
+						<input type="hidden" name="feeRate" value={ship.feeRate} />
 						<div class="grid grid-cols-2 gap-x-6 gap-y-3 text-sm sm:grid-cols-3 lg:grid-cols-5">
 							{@render fact('Charged', data.shipment.fixed ? 'Fixed bill' : 'Per kg')}
 							{#if data.shipment.fixed}
@@ -1027,6 +1053,12 @@
 								{@render fact(
 									'China shipping',
 									num(ship.china) ? `¥${num(ship.china)} · ${formatRs(chinaRs)}` : '—'
+								)}
+							{/if}
+							{#if num(ship.fee)}
+								{@render fact(
+									'Card fee',
+									`$${num(ship.fee)} × ${num(ship.feeRate)} · ${formatRs(feeRs)}`
 								)}
 							{/if}
 							{@render fact('Transport total', formatRs((live.total ?? 0) + chinaRs), true)}
@@ -1141,6 +1173,51 @@
 							<input type="hidden" name="china" value="" />
 						{/if}
 
+						{#if isRmb || num(ship.fee)}
+							<div class="grid gap-1.5 border-t pt-4">
+								<span class="text-sm font-medium"
+									>Card fee <span class="font-normal text-muted-foreground"
+										>— foreign-currency handling fee when paid by card, optional</span
+									></span
+								>
+								<div class="flex flex-wrap items-end gap-x-4 gap-y-3">
+									<div class="grid gap-1.5">
+										<Label for="fee" class="text-xs text-muted-foreground">Fee ($)</Label>
+										<Input
+											id="fee"
+											name="fee"
+											inputmode="decimal"
+											class="w-28"
+											value={ship.fee}
+											oninput={(ev) => (shipEdit = { ...ship, fee: ev.currentTarget.value })}
+											placeholder="e.g. 3.5"
+										/>
+									</div>
+									<span class="pb-2 text-muted-foreground">×</span>
+									<div class="grid gap-1.5">
+										<Label for="feeRate" class="text-xs text-muted-foreground">Rs per $1</Label>
+										<Input
+											id="feeRate"
+											name="feeRate"
+											inputmode="decimal"
+											class={['w-28', num(ship.fee) && !num(ship.feeRate) && 'border-danger']}
+											value={ship.feeRate}
+											oninput={(ev) => (shipEdit = { ...ship, feeRate: ev.currentTarget.value })}
+											placeholder="e.g. 285"
+										/>
+									</div>
+									{#if feeRs}
+										<span class="num pb-2 text-sm text-muted-foreground"
+											>= {formatRs(feeRs)}, shared by price</span
+										>
+									{/if}
+								</div>
+							</div>
+						{:else}
+							<input type="hidden" name="fee" value="" />
+							<input type="hidden" name="feeRate" value="" />
+						{/if}
+
 						<div
 							class="flex flex-wrap items-center justify-between gap-3 rounded-lg bg-muted/50 px-4 py-3 text-sm"
 						>
@@ -1158,6 +1235,10 @@
 										{#if chinaRs}<span class="text-muted-foreground"
 												>(incl. {formatRs(chinaRs)} China shipping)</span
 											>{/if}
+									{/if}
+									{#if feeRs}<span class="text-muted-foreground">
+											· card fee {formatRs(feeRs)} shared by price</span
+										>
 									{/if}
 								</div>
 								{@render notes()}

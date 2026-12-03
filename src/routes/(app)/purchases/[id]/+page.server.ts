@@ -1,5 +1,5 @@
 import { error, fail, redirect } from '@sveltejs/kit';
-import { and, asc, eq, inArray, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, inArray, sql } from 'drizzle-orm';
 import { db, schema } from '#lib/server/db/index.js';
 import { toPaisa } from '#lib/money.js';
 import {
@@ -96,7 +96,15 @@ export const load: PageServerLoad = async ({ params }) => {
 		...(JSON.parse(c.summary) as { lines: string[]; shopifyFixed: boolean })
 	}));
 	const pricing = await getPricingSettings();
+	/** Last dollar rate used for a card fee, to pre-fill the next one. */
+	const [lastFee] = await db
+		.select({ rate: schema.importBatches.cardFeeUsdRateX10000 })
+		.from(schema.importBatches)
+		.where(sql`${schema.importBatches.cardFeeUsdRateX10000} > 0`)
+		.orderBy(desc(sql`coalesce(${schema.importBatches.paidOn}, ${schema.importBatches.createdAt})`))
+		.limit(1);
 	return {
+		lastUsdRate: lastFee?.rate ?? null,
 		corrections,
 		lead: await getLead(),
 		batch: b.batch,
@@ -171,7 +179,9 @@ function parseCorrection(f: FormData): CorrectionInput {
 			rate: n(raw.rate) ?? 0,
 			bill: n(raw.bill),
 			split: raw.split === 'value' ? 'value' : 'weight',
-			china: n(raw.china)
+			china: n(raw.china),
+			fee: n(raw.fee),
+			feeRate: n(raw.feeRate)
 		}
 	};
 }
@@ -255,13 +265,20 @@ export const actions: Actions = {
 			if (!Number.isFinite(n) || n < 0) throw new Error(k);
 			return n;
 		};
-		let china: number | null;
+		let china: number | null, fee: number | null, feeRate: number | null;
 		try {
 			china = num('china');
+			fee = num('fee');
+			feeRate = num('feeRate');
 		} catch {
-			return fail(400, { error: 'China shipping must be a number.' });
+			return fail(400, { error: 'China shipping, card fee and dollar rate must be numbers.' });
 		}
+		if (fee && !feeRate) return fail(400, { error: 'Enter the dollar rate for the card fee.' });
 		const chinaShipMinor = china ? Math.round(china * 100) : null;
+		const card = {
+			cardFeeUsdCents: fee ? Math.round(fee * 100) : null,
+			cardFeeUsdRateX10000: fee && feeRate ? Math.round(feeRate * 10_000) : null
+		};
 		if (f.get('mode') === 'fixed') {
 			let bill: number | null;
 			try {
@@ -275,7 +292,8 @@ export const actions: Actions = {
 				.set({
 					ddpTotal: Math.round(bill * 100),
 					transportSplit: f.get('split') === 'value' ? 'value' : 'weight',
-					chinaShipMinor
+					chinaShipMinor,
+					...card
 				})
 				.where(eq(schema.importBatches.id, params.id));
 			return { saved: 'Transport bill saved and split across items.' };
@@ -293,7 +311,8 @@ export const actions: Actions = {
 				billedWeightG: kg === null ? null : Math.round(kg * 1000),
 				ddpRatePerKg: Math.round((rate ?? 0) * 100),
 				ddpTotal: null,
-				chinaShipMinor
+				chinaShipMinor,
+				...card
 			})
 			.where(eq(schema.importBatches.id, params.id));
 		return {
