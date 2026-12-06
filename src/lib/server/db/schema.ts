@@ -543,3 +543,50 @@ export const backInStockRequests = sqliteTable(
 			.where(sql`status in ('waiting', 'sending')`)
 	]
 );
+
+// ─── Abandoned checkouts (storefront /checkout) ───────────────────────────────
+
+/**
+ * One row per checkout attempt on the storefront (its `co_token` cookie), saved once the
+ * shopper has typed a valid phone or email. One reminder email; recovered when the order comes in.
+ */
+export const abandonedCheckouts = sqliteTable(
+	'abandoned_checkouts',
+	{
+		id: id(),
+		/** Storefront checkout token (32 hex). */
+		token: text('token').notNull(),
+		phone: text('phone'), // 03XXXXXXXXX
+		email: text('email'),
+		firstName: text('first_name'),
+		lastName: text('last_name'),
+		address: text('address'),
+		city: text('city'),
+		zip: text('zip'),
+		payment: text('payment'), // cod | advance
+		cartId: text('cart_id').notNull(),
+		recoverUrl: text('recover_url').notNull(),
+		/** JSON: { variantId, productTitle, variantTitle, handle, imageUrl, pricePaisa, quantity }[] */
+		items: text('items').notNull(),
+		itemCount: integer('item_count').notNull().default(0),
+		totalPaisa: integer('total_paisa').notNull().default(0),
+		status: text('status', {
+			enum: ['open', 'sending', 'reminded', 'recovered', 'dismissed', 'failed']
+		})
+			.notNull()
+			.default('open'),
+		createdAt: createdAt(),
+		/** Last time the shopper typed (always set by the code). */
+		updatedAt: text('updated_at'),
+		claimedAt: text('claimed_at'),
+		remindedAt: text('reminded_at'),
+		recoveredAt: text('recovered_at'),
+		orderName: text('order_name'),
+		emailId: text('email_id'), // Resend id
+		error: text('error')
+	},
+	(t) => [
+		uniqueIndex('ac_token_idx').on(t.token),
+		index('ac_status_updated_idx').on(t.status, t.updatedAt)
+	]
+);

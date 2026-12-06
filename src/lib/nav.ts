@@ -10,6 +10,7 @@ import Receipt from '@lucide/svelte/icons/receipt';
 import Tag from '@lucide/svelte/icons/tag';
 import Settings from '@lucide/svelte/icons/settings';
 import BellRing from '@lucide/svelte/icons/bell-ring';
+import ShoppingBasket from '@lucide/svelte/icons/shopping-basket';
 
 /** `badge` = key into the layout's attention counts. */
 export const nav = [
@@ -27,7 +28,8 @@ export const nav = [
 
 /** Apps section, below the main menu (like Shopify admin). */
 export const appsNav = [
-	{ href: '/apps/back-in-stock', label: 'Back in stock', icon: BellRing }
+	{ href: '/apps/back-in-stock', label: 'Back in stock', icon: BellRing },
+	{ href: '/apps/abandoned-checkouts', label: 'Abandoned checkouts', icon: ShoppingBasket }
 ] as const;
 
 export const settingsNav = { href: '/settings', label: 'Settings', icon: Settings } as const;

@@ -11,7 +11,7 @@ export const handle: Handle = async ({ event, resolve }) => {
 
 	// These authenticate inside the route: cron (CRON_SECRET) and storefront back-in-stock
 	// calls (BACK_IN_STOCK_SECRET).
-	const isCron = path.startsWith('/api/cron/') || path.startsWith('/api/back-in-stock');
+	const isCron = path.startsWith('/api/cron/') || path.startsWith('/api/back-in-stock') || path.startsWith('/api/abandoned-checkout');
 
 	if (!event.locals.authed && !isCron && !PUBLIC_PATHS.includes(path)) {
 		if (path.startsWith('/api/')) return new Response('Unauthorized', { status: 401 });

@@ -1,4 +1,4 @@
-# Back-in-stock emails every 2 hours. Vercel Hobby crons run once a day at most, so GitHub calls
+# Back-in-stock emails + abandoned-checkout reminders every 2 hours. Vercel Hobby crons run once a day at most, so GitHub calls
 # the endpoint instead. Repo secrets: ACCOUNTING_URL (https://…, no trailing slash) and
 # CRON_SECRET (same value as in Vercel).
 name: Back in stock
@@ -21,3 +21,12 @@ jobs:
           curl --fail-with-body --silent --show-error --max-time 300 \
             -H "Authorization: Bearer $CRON_SECRET" \
             "$ACCOUNTING_URL/api/cron/back-in-stock"
+      - name: Abandoned checkout reminders
+        if: always()
+        env:
+          ACCOUNTING_URL: ${{ secrets.ACCOUNTING_URL }}
+          CRON_SECRET: ${{ secrets.CRON_SECRET }}
+        run: |
+          curl --fail-with-body --silent --show-error --max-time 300 \
+            -H "Authorization: Bearer $CRON_SECRET" \
+            "$ACCOUNTING_URL/api/cron/abandoned-checkout"
