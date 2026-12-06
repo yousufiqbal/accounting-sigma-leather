@@ -21,9 +21,13 @@ export const nav = [
 	{ href: '/inventory', label: 'Inventory', icon: Boxes, badge: 'inventory' },
 	{ href: '/pricing', label: 'Pricing', icon: Tag },
 	{ href: '/restock', label: 'Restock', icon: PackageSearch },
-	{ href: '/back-in-stock', label: 'Back in stock', icon: BellRing },
 	{ href: '/purchases', label: 'Purchases', icon: PackagePlus },
 	{ href: '/expenses', label: 'Expenses', icon: Receipt }
+] as const;
+
+/** Apps section, below the main menu (like Shopify admin). */
+export const appsNav = [
+	{ href: '/apps/back-in-stock', label: 'Back in stock', icon: BellRing }
 ] as const;
 
 export const settingsNav = { href: '/settings', label: 'Settings', icon: Settings } as const;

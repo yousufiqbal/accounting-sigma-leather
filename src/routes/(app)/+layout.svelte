@@ -18,7 +18,7 @@
 	import { toast } from 'svelte-sonner';
 	import { replaceState } from '$app/navigation';
 	import { untrack } from 'svelte';
-	import { nav, settingsNav } from '#lib/nav.js';
+	import { appsNav, nav, settingsNav } from '#lib/nav.js';
 	import { currentMonth, monthLabel, shiftMonth } from '#lib/month.js';
 	import type { LayoutProps } from './$types';
 
@@ -154,6 +154,24 @@
 					</Sidebar.MenuItem>
 				{/each}
 			</Sidebar.Menu>
+
+			<Sidebar.Group class="mt-4 p-0">
+				<Sidebar.GroupLabel class="px-2.5">Apps</Sidebar.GroupLabel>
+				<Sidebar.Menu class="gap-1">
+					{#each appsNav as n (n.href)}
+						<Sidebar.MenuItem>
+							<Sidebar.MenuButton isActive={isActive(n.href)} tooltipContent={n.label} class={item}>
+								{#snippet child({ props })}
+									<a href={navHref(n.href)} data-sveltekit-preload-code="eager" {...props}>
+										<n.icon />
+										<span>{n.label}</span>
+									</a>
+								{/snippet}
+							</Sidebar.MenuButton>
+						</Sidebar.MenuItem>
+					{/each}
+				</Sidebar.Menu>
+			</Sidebar.Group>
 		</Sidebar.Content>
 
 		<Sidebar.Footer class="gap-1 border-t border-sidebar-border p-2">

@@ -50,16 +50,11 @@ export const variables = defineEnvVars({
 	RESEND_API_KEY: { description: 'Resend API key (sending access is enough)', schema: optional },
 	BACK_IN_STOCK_SECRET: {
 		description:
-			'Shared with the storefront: it sends this as Bearer token for back-in-stock sign-ups. Also signs the Shopify webhook URL. 32+ random chars.',
+			'Shared with the storefront: it sends this as Bearer token for back-in-stock sign-ups. 32+ random chars.',
 		schema: optional
 	},
 	STOREFRONT_URL: {
 		description: 'Public store URL used in emails. Default: https://sigmaleather.vercel.app',
-		schema: optional
-	},
-	SHOPIFY_API_SECRET: {
-		description:
-			'Optional: API secret key of the app that owns the webhook, to verify X-Shopify-Hmac-Sha256',
 		schema: optional
 	}
 });

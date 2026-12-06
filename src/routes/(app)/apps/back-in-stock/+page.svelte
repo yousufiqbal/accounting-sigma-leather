@@ -1,10 +1,8 @@
 <script lang="ts">
 	import { enhance } from '$app/forms';
 	import LoaderCircle from '@lucide/svelte/icons/loader-circle';
-	import RefreshCw from '@lucide/svelte/icons/refresh-cw';
 	import Send from '@lucide/svelte/icons/send';
 	import Trash from '@lucide/svelte/icons/trash-2';
-	import Webhook from '@lucide/svelte/icons/webhook';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import * as Card from '#lib/components/ui/card/index.js';
 	import * as Table from '#lib/components/ui/table/index.js';
@@ -47,11 +45,7 @@
 				})
 			: '—';
 
-	const needsSetup = $derived(
-		!data.setup.resend ||
-			!data.setup.secret ||
-			(data.setup.https && !!data.setup.webhooks?.some((w) => !w.ok))
-	);
+	const needsSetup = $derived(!data.setup.resend || !data.setup.secret || !data.setup.cron);
 </script>
 
 <div class="grid gap-6">
@@ -59,14 +53,18 @@
 		<div>
 			<h1 class="text-2xl font-semibold tracking-tight">Back in stock</h1>
 			<p class="text-sm text-muted-foreground">
-				"Email me when available" sign-ups from the store. Emails go out as soon as Shopify has
-				stock.
+				"Email me when available" sign-ups from the store. Every 2 hours, everyone waiting on an
+				item that's back in Shopify gets one email with all their items.
 			</p>
 		</div>
-		<form method="POST" action={formAction('check')} use:enhance={running('check')}>
-			<Button type="submit" variant="outline" disabled={busy === 'check'}>
-				{#if busy === 'check'}<LoaderCircle class="animate-spin" />{:else}<RefreshCw />{/if}
-				Check stock now
+		<form method="POST" action={formAction('sendAll')} use:enhance={running('sendAll')}>
+			<Button
+				type="submit"
+				disabled={busy === 'sendAll'}
+				title="Same as the automatic run, right now"
+			>
+				{#if busy === 'sendAll'}<LoaderCircle class="animate-spin" />{:else}<Send />{/if}
+				Send now
 			</Button>
 		</form>
 	</div>
@@ -80,24 +78,8 @@
 					<li>
 						{data.setup.secret ? '✓' : '✗'} BACK_IN_STOCK_SECRET (same value in the storefront)
 					</li>
-					{#if data.setup.webhooks}
-						{#each data.setup.webhooks as w (w.topic)}
-							<li>{w.ok ? '✓' : '✗'} Shopify webhook {w.topic.toLowerCase()}</li>
-						{/each}
-					{/if}
+					<li>{data.setup.cron ? '✓' : '✗'} CRON_SECRET (sent by the GitHub job every 2 hours)</li>
 				</ul>
-				{#if data.setup.https && data.setup.secret && data.setup.webhooks?.some((w) => !w.ok)}
-					<form method="POST" action={formAction('webhooks')} use:enhance={running('webhooks')}>
-						<Button type="submit" size="sm" disabled={busy === 'webhooks'}>
-							{#if busy === 'webhooks'}<LoaderCircle class="animate-spin" />{:else}<Webhook />{/if}
-							Connect Shopify webhooks
-						</Button>
-					</form>
-				{:else if !data.setup.https}
-					<p class="text-xs text-muted-foreground">
-						Connect webhooks from the deployed (https) app, not localhost.
-					</p>
-				{/if}
 			</Card.Content>
 		</Card.Root>
 	{/if}

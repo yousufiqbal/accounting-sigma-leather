@@ -1,0 +1,23 @@
+# Back-in-stock emails every 2 hours. Vercel Hobby crons run once a day at most, so GitHub calls
+# the endpoint instead. Repo secrets: ACCOUNTING_URL (https://…, no trailing slash) and
+# CRON_SECRET (same value as in Vercel).
+name: Back in stock
+
+on:
+  schedule:
+    - cron: '7 */2 * * *' # every 2 hours (GitHub may start a few minutes late)
+  workflow_dispatch:
+
+jobs:
+  send:
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    steps:
+      - name: Send back-in-stock emails
+        env:
+          ACCOUNTING_URL: ${{ secrets.ACCOUNTING_URL }}
+          CRON_SECRET: ${{ secrets.CRON_SECRET }}
+        run: |
+          curl --fail-with-body --silent --show-error --max-time 300 \
+            -H "Authorization: Bearer $CRON_SECRET" \
+            "$ACCOUNTING_URL/api/cron/back-in-stock"

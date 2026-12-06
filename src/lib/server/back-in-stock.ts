@@ -1,23 +1,18 @@
 /**
- * Back in stock: storefront sign-ups → email the moment Shopify has stock again.
+ * Back in stock: storefront sign-ups → email every 2 hours when Shopify has stock again.
  *
  * Flow
  * 1. Storefront POSTs /api/back-in-stock (Bearer BACK_IN_STOCK_SECRET) → `subscribe()`:
  *    variant checked against Shopify (exists, sold out), snapshot saved, email added to
  *    Shopify email marketing when the shopper consented.
- * 2. Shopify webhooks (variants/in_stock, inventory_levels/update) → `notifyVariant()`:
- *    stock re-read from Shopify, waiting rows claimed atomically (waiting → sending), emails
- *    sent through Resend, rows → notified. A repeated webhook finds nothing left to claim.
- * 3. Daily cron + "Check now" on the Back in stock page → `checkAllWaiting()` (safety net).
+ * 2. Cron every 2 hours (/api/cron/back-in-stock, GitHub Actions) and "Send now" on the Back in stock
+ *    page → `checkAllWaiting()` → `notifyVariant()`: stock read from Shopify, waiting rows
+ *    claimed atomically (waiting → sending), emails sent through Resend, rows → notified.
+ *    Overlapping runs find nothing left to claim, so nobody gets two emails.
  */
-import { createHash, createHmac, timingSafeEqual } from 'node:crypto';
+import { createHash, timingSafeEqual } from 'node:crypto';
 import { and, eq, inArray, sql } from 'drizzle-orm';
-import {
-	BACK_IN_STOCK_SECRET,
-	RESEND_API_KEY,
-	SHOPIFY_API_SECRET,
-	STOREFRONT_URL
-} from '$app/env/private';
+import { BACK_IN_STOCK_SECRET, RESEND_API_KEY, STOREFRONT_URL } from '$app/env/private';
 import { db, schema } from './db/index.js';
 import { gidId, shopifyGql } from './shopify.js';
 import { toPaisa } from '#lib/money.js';
@@ -47,24 +42,6 @@ export function storefrontAuthorized(request: Request) {
 		!!BACK_IN_STOCK_SECRET &&
 		safeEqual(request.headers.get('authorization') ?? '', `Bearer ${BACK_IN_STOCK_SECRET}`)
 	);
-}
-
-/** Token in the webhook URL (derived, so no extra env var). */
-export function webhookToken() {
-	if (!BACK_IN_STOCK_SECRET) return '';
-	return createHmac('sha256', BACK_IN_STOCK_SECRET)
-		.update('shopify-webhook')
-		.digest('hex')
-		.slice(0, 40);
-}
-
-/** URL token always; Shopify's HMAC signature too when SHOPIFY_API_SECRET is set. */
-export function webhookAuthorized(url: URL, request: Request, rawBody: string) {
-	const token = webhookToken();
-	if (!token || !safeEqual(url.searchParams.get('token') ?? '', token)) return false;
-	if (!SHOPIFY_API_SECRET) return true;
-	const digest = createHmac('sha256', SHOPIFY_API_SECRET).update(rawBody, 'utf8').digest('base64');
-	return safeEqual(request.headers.get('x-shopify-hmac-sha256') ?? '', digest);
 }
 
 // ── Shopify ──────────────────────────────────────────────────────────────────
@@ -136,22 +113,6 @@ export async function variantsInfo(variantIds: string[]): Promise<VariantInfo[]>
 		for (const n of data.nodes) if (n?.id) out.push(toInfo(n));
 	}
 	return out;
-}
-
-/** inventory_levels/update only carries the inventory item: find its variant. */
-export async function variantForInventoryItem(inventoryItemId: string): Promise<string | null> {
-	const local = await db.query.variants.findFirst({
-		columns: { id: true },
-		where: eq(schema.variants.inventoryItemId, inventoryItemId)
-	});
-	if (local) return local.id;
-	const data = await shopifyGql<{
-		inventoryItem: { variants: { nodes: { id: string }[] } } | null;
-	}>(`query ($id: ID!) { inventoryItem(id: $id) { variants(first: 1) { nodes { id } } } }`, {
-		id: `gid://shopify/InventoryItem/${inventoryItemId}`
-	});
-	const id = data.inventoryItem?.variants.nodes[0]?.id;
-	return id ? gidId(id) : null;
 }
 
 /** Add the email to Shopify email marketing (single opt-in) with a back-in-stock tag. */
@@ -295,55 +256,92 @@ const rs = (paisa: number) => `Rs. ${Math.round(paisa / 100).toLocaleString('en-
 
 type Row = typeof t.$inferSelect;
 
-export function renderEmail(row: Row, info: VariantInfo) {
-	const base = storeUrl();
-	const productUrl = `${base}/products/${info.handle}?variant=${info.variantId}&utm_source=back-in-stock&utm_medium=email`;
-	const unsubscribeUrl = `${base}/back-in-stock/unsubscribe?t=${row.token}`;
-	const name = info.variantTitle
-		? `${info.productTitle} (${info.variantTitle})`
-		: info.productTitle;
-	const image = info.imageUrl
-		? `${info.imageUrl}${info.imageUrl.includes('?') ? '&' : '?'}width=600`
-		: null;
+const productLink = (info: VariantInfo) =>
+	`${storeUrl()}/products/${info.handle}?variant=${info.variantId}&utm_source=back-in-stock&utm_medium=email`;
 
-	const subject = `Back in stock: ${info.productTitle}`;
+const sized = (url: string, w: number) => `${url}${url.includes('?') ? '&' : '?'}width=${w}`;
+
+/** One email per person, listing every item of theirs that is back (1 item → big photo). */
+export function renderEmail(token: string, items: VariantInfo[]) {
+	const base = storeUrl();
+	const unsubscribeUrl = `${base}/back-in-stock/unsubscribe?t=${token}`;
+	const name = (i: VariantInfo) =>
+		i.variantTitle ? `${i.productTitle} (${i.variantTitle})` : i.productTitle;
+	const single = items.length === 1;
+	const first = items[0];
+
+	const subject = single
+		? `Back in stock: ${first.productTitle}`
+		: `${items.length} items you wanted are back in stock`;
+	const preheader = single
+		? `${name(first)} is back in stock. Get yours before it sells out again.`
+		: `${items.map(name).join(', ')} are back in stock.`;
+
 	const text = [
-		`Good news, ${name} is back in stock.`,
+		single
+			? `Good news, ${name(first)} is back in stock.`
+			: `Good news, these items are back in stock:`,
 		``,
-		`${rs(info.pricePaisa)} · Cash on Delivery across Pakistan`,
+		...items.flatMap((i) => [
+			`${name(i)} · ${rs(i.pricePaisa)}`,
+			`Shop now: ${productLink(i)}`,
+			``
+		]),
+		`Cash on Delivery across Pakistan. Stocks are limited, so they may sell out again.`,
 		``,
-		`Shop now: ${productUrl}`,
-		``,
-		`Stocks are limited, so it may sell out again.`,
-		``,
-		`You asked us to email you when this was available. Stop these alerts: ${unsubscribeUrl}`
+		`You asked us to email you when ${single ? 'this was' : 'these were'} available. Stop these alerts: ${unsubscribeUrl}`
 	].join('\n');
+
+	const button = (href: string, label: string) =>
+		`<a href="${href}" style="display:block;background:#1c1917;color:#ffffff;text-align:center;text-decoration:none;font-size:16px;font-weight:600;padding:15px 20px;border-radius:999px">${label}</a>`;
+
+	const singleBody = `
+<tr><td style="padding:28px 28px 8px">
+<p style="margin:0 0 6px;font-size:13px;font-weight:600;letter-spacing:.08em;text-transform:uppercase;color:#9a6b3f">Back in stock</p>
+<h1 style="margin:0;font-size:22px;line-height:1.3">${esc(first.productTitle)}</h1>
+${first.variantTitle ? `<p style="margin:6px 0 0;font-size:15px;color:#57534e">${esc(first.variantTitle)}</p>` : ''}
+</td></tr>
+${first.imageUrl ? `<tr><td style="padding:16px 28px 0"><a href="${productLink(first)}"><img src="${esc(sized(first.imageUrl, 600))}" alt="${esc(name(first))}" width="464" style="display:block;width:100%;max-width:464px;height:auto;border-radius:12px;background:#f4f2ee"></a></td></tr>` : ''}
+<tr><td style="padding:20px 28px 0;font-size:20px;font-weight:700">${rs(first.pricePaisa)}</td></tr>
+<tr><td style="padding:6px 28px 0;font-size:14px;color:#57534e">Cash on Delivery across Pakistan</td></tr>
+<tr><td style="padding:22px 28px 6px">${button(productLink(first), 'Shop now')}</td></tr>`;
+
+	const listBody = `
+<tr><td style="padding:28px 28px 4px">
+<p style="margin:0 0 6px;font-size:13px;font-weight:600;letter-spacing:.08em;text-transform:uppercase;color:#9a6b3f">Back in stock</p>
+<h1 style="margin:0;font-size:22px;line-height:1.3">${items.length} items you wanted are back</h1>
+</td></tr>
+${items
+	.map(
+		(i) => `<tr><td style="padding:16px 28px 0">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr>
+${i.imageUrl ? `<td width="88" valign="top" style="padding-right:14px"><a href="${productLink(i)}"><img src="${esc(sized(i.imageUrl, 200))}" alt="${esc(name(i))}" width="88" height="88" style="display:block;width:88px;height:88px;object-fit:cover;border-radius:10px;background:#f4f2ee"></a></td>` : ''}
+<td valign="top">
+<a href="${productLink(i)}" style="color:#1c1917;text-decoration:none;font-size:16px;font-weight:600;line-height:1.35">${esc(i.productTitle)}</a>
+${i.variantTitle ? `<div style="margin-top:3px;font-size:14px;color:#57534e">${esc(i.variantTitle)}</div>` : ''}
+<div style="margin-top:6px;font-size:15px;font-weight:700">${rs(i.pricePaisa)}</div>
+<a href="${productLink(i)}" style="display:inline-block;margin-top:8px;font-size:14px;font-weight:600;color:#9a6b3f">Shop now →</a>
+</td></tr></table>
+</td></tr>`
+	)
+	.join('')}
+<tr><td style="padding:20px 28px 0;font-size:14px;color:#57534e">Cash on Delivery across Pakistan</td></tr>`;
 
 	const html = `<!doctype html>
 <html><head><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light"></head>
 <body style="margin:0;background:#f4f2ee;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;color:#1c1917">
-<div style="display:none;max-height:0;overflow:hidden">${esc(name)} is back in stock. Get yours before it sells out again.</div>
+<div style="display:none;max-height:0;overflow:hidden">${esc(preheader)}</div>
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#f4f2ee;padding:24px 12px">
 <tr><td align="center">
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:520px;background:#ffffff;border-radius:16px;overflow:hidden">
 <tr><td style="padding:22px 28px;border-bottom:1px solid #eee;font-size:18px;font-weight:700;letter-spacing:.02em">
 <a href="${base}" style="color:#1c1917;text-decoration:none">Sigma Leather</a></td></tr>
-<tr><td style="padding:28px 28px 8px">
-<p style="margin:0 0 6px;font-size:13px;font-weight:600;letter-spacing:.08em;text-transform:uppercase;color:#9a6b3f">Back in stock</p>
-<h1 style="margin:0;font-size:22px;line-height:1.3">${esc(info.productTitle)}</h1>
-${info.variantTitle ? `<p style="margin:6px 0 0;font-size:15px;color:#57534e">${esc(info.variantTitle)}</p>` : ''}
-</td></tr>
-${image ? `<tr><td style="padding:16px 28px 0"><a href="${productUrl}"><img src="${esc(image)}" alt="${esc(name)}" width="464" style="display:block;width:100%;max-width:464px;height:auto;border-radius:12px;background:#f4f2ee"></a></td></tr>` : ''}
-<tr><td style="padding:20px 28px 0;font-size:20px;font-weight:700">${rs(info.pricePaisa)}</td></tr>
-<tr><td style="padding:6px 28px 0;font-size:14px;color:#57534e">Cash on Delivery across Pakistan</td></tr>
-<tr><td style="padding:22px 28px 6px">
-<a href="${productUrl}" style="display:block;background:#1c1917;color:#ffffff;text-align:center;text-decoration:none;font-size:16px;font-weight:600;padding:15px 20px;border-radius:999px">Shop now</a>
-</td></tr>
-<tr><td style="padding:10px 28px 26px;font-size:13px;color:#78716c;text-align:center">Stocks are limited, so it may sell out again.</td></tr>
+${single ? singleBody : listBody}
+<tr><td style="padding:10px 28px 26px;font-size:13px;color:#78716c;text-align:center">Stocks are limited, so ${single ? 'it' : 'they'} may sell out again.</td></tr>
 </table>
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:520px">
 <tr><td style="padding:18px 28px;font-size:12px;line-height:1.6;color:#78716c;text-align:center">
-You asked us to email you when this was available.<br>
+You asked us to email you when ${single ? 'this was' : 'these were'} available.<br>
 Questions? Just reply to this email.<br>
 <a href="${unsubscribeUrl}" style="color:#78716c">Stop back-in-stock alerts</a>
 </td></tr>
@@ -383,51 +381,59 @@ async function sendBatch(emails: ResendEmail[], idempotencyKey: string): Promise
 	return (parsed.data ?? []).map((d) => d.id);
 }
 
-/** Claim waiting rows for a variant (atomic: only one caller gets each row). */
-async function claim(variantId: string, limit = 100): Promise<Row[]> {
+/**
+ * Claim waiting rows for these variants (atomic: only one caller gets each row).
+ * Whole people at a time, so someone waiting on 2 items gets both in one email.
+ */
+async function claim(variantIds: string[], people = 100): Promise<Row[]> {
+	if (!variantIds.length) return [];
 	const now = new Date();
 	const stale = new Date(now.getTime() - STALE_CLAIM_MS).toISOString();
+	const ids = sql.join(
+		variantIds.map((v) => sql`${v}`),
+		sql`, `
+	);
+	const claimable = sql`variant_id in (${ids}) and (status = 'waiting' or (status = 'sending' and claimed_at < ${stale}))`;
 	return db
 		.update(t)
 		.set({ status: 'sending', claimedAt: now.toISOString() })
 		.where(
-			and(
-				sql`(${t.status} = 'waiting' or (${t.status} = 'sending' and ${t.claimedAt} < ${stale}))`,
-				sql`${t.id} in (select id from back_in_stock_requests where variant_id = ${variantId}
-					and (status = 'waiting' or (status = 'sending' and claimed_at < ${stale}))
-					order by created_at limit ${limit})`
-			)
+			sql`${claimable} and email in (
+				select email from back_in_stock_requests where ${claimable}
+				group by email order by min(created_at) limit ${people})`
 		)
 		.returning();
 }
 
-export type NotifyResult = { variantId: string; available: number; sent: number; failed: number };
+export type SendResult = { inStock: number; people: number; sent: number; failed: number };
 
 /**
- * Email everyone waiting for this variant, if it is in stock right now.
- * Safe to call any number of times, concurrently too.
+ * Email everyone waiting on any of these variants: one email per person with all their items.
+ * Only variants in stock in Shopify right now are used. Safe to run concurrently (cron + manual).
  */
-export async function notifyVariant(variantId: string, known?: VariantInfo): Promise<NotifyResult> {
-	const result: NotifyResult = { variantId, available: 0, sent: 0, failed: 0 };
-	const waiting = await db.query.backInStockRequests.findFirst({
-		columns: { id: true },
-		where: and(eq(t.variantId, variantId), inArray(t.status, ['waiting', 'sending']))
-	});
-	if (!waiting) return result;
-
-	const info = known ?? (await variantInfo(variantId));
-	if (!info) return result;
-	result.available = info.available;
-	if (!info.active || info.available <= 0) return result;
+export async function sendFor(infos: VariantInfo[]): Promise<SendResult> {
+	const ready = infos.filter((i) => i.active && i.available > 0);
+	const result: SendResult = { inStock: ready.length, people: 0, sent: 0, failed: 0 };
+	const byVariant = new Map(ready.map((i) => [i.variantId, i]));
 
 	for (;;) {
-		const rows = await claim(variantId);
+		const rows = await claim([...byVariant.keys()]);
 		if (!rows.length) break;
-		const emails = rows.map((row) => {
-			const m = renderEmail(row, info);
+
+		const groups = new Map<string, Row[]>();
+		for (const r of rows) {
+			const g = groups.get(r.email);
+			if (g) g.push(r);
+			else groups.set(r.email, [r]);
+		}
+
+		const people = [...groups.values()];
+		const emails = people.map((g) => {
+			const items = g.map((r) => byVariant.get(r.variantId)!);
+			const m = renderEmail(g[0].token, items);
 			return {
 				from: SENDER,
-				to: [row.email],
+				to: [g[0].email],
 				reply_to: REPLY_TO,
 				subject: m.subject,
 				html: m.html,
@@ -436,19 +442,26 @@ export async function notifyVariant(variantId: string, known?: VariantInfo): Pro
 				tags: [{ name: 'type', value: 'back_in_stock' }]
 			};
 		});
+		result.people += people.length;
+
 		try {
-			// Same claim retried by Resend's client = same key; a new claim (retry) = new key.
+			// Same claim resent = same key (no duplicate); a later retry = new claim = new key.
 			const key = createHash('sha256')
 				.update(rows.map((r) => `${r.id}@${r.claimedAt}`).join(','))
 				.digest('hex');
 			const ids = await sendBatch(emails, `bis-${key}`);
 			const at = new Date().toISOString();
-			for (const [i, row] of rows.entries())
+			for (const [i, g] of people.entries())
 				await db
 					.update(t)
 					.set({ status: 'notified', notifiedAt: at, emailId: ids[i] ?? null, error: null })
-					.where(eq(t.id, row.id));
-			result.sent += rows.length;
+					.where(
+						inArray(
+							t.id,
+							g.map((r) => r.id)
+						)
+					);
+			result.sent += people.length;
 		} catch (e) {
 			const msg = e instanceof Error ? e.message : String(e);
 			console.error('back-in-stock: send failed', msg);
@@ -461,80 +474,29 @@ export async function notifyVariant(variantId: string, known?: VariantInfo): Pro
 						rows.map((r) => r.id)
 					)
 				);
-			result.failed += rows.length;
+			result.failed += people.length;
 			break;
 		}
 	}
 	return result;
 }
 
-/** Safety net (cron + "Check now"): every variant with someone waiting. */
-export async function checkAllWaiting(): Promise<NotifyResult[]> {
-	const ids = (
-		await db
-			.selectDistinct({ v: t.variantId })
-			.from(t)
-			.where(inArray(t.status, ['waiting', 'sending']))
+async function waitingVariantIds(statuses: Row['status'][] = ['waiting', 'sending']) {
+	return (
+		await db.selectDistinct({ v: t.variantId }).from(t).where(inArray(t.status, statuses))
 	).map((r) => r.v);
-	const infos = await variantsInfo(ids);
-	const results: NotifyResult[] = [];
-	for (const info of infos)
-		if (info.active && info.available > 0) results.push(await notifyVariant(info.variantId, info));
-	return results;
 }
 
-/** Failed rows → waiting again, then try to send. */
-export async function retryFailed(variantId: string) {
+/** Cron every 2 hours + "Send now": everything in stock that someone is waiting on. */
+export async function checkAllWaiting(): Promise<SendResult> {
+	return sendFor(await variantsInfo(await waitingVariantIds()));
+}
+
+/** Manual send for one variant (failed rows are retried too). */
+export async function sendVariant(variantId: string): Promise<SendResult> {
 	await db
 		.update(t)
 		.set({ status: 'waiting', error: null })
 		.where(and(eq(t.variantId, variantId), eq(t.status, 'failed')));
-	return notifyVariant(variantId);
-}
-
-// ── Webhook registration ─────────────────────────────────────────────────────
-
-export const WEBHOOK_TOPICS = ['VARIANTS_IN_STOCK', 'INVENTORY_LEVELS_UPDATE'] as const;
-
-export function webhookUrl(origin: string) {
-	return `${origin}/api/webhooks/shopify/inventory?token=${webhookToken()}`;
-}
-
-export async function webhookStatus(origin: string) {
-	const data = await shopifyGql<{
-		webhookSubscriptions: { nodes: { id: string; topic: string; uri: string }[] };
-	}>(`query { webhookSubscriptions(first: 50) { nodes { id topic uri } } }`);
-	const mine = data.webhookSubscriptions.nodes.filter((w) =>
-		w.uri.startsWith(`${origin}/api/webhooks/shopify/inventory`)
-	);
-	const want = webhookUrl(origin);
-	return WEBHOOK_TOPICS.map((topic) => ({
-		topic,
-		ok: mine.some((w) => w.topic === topic && w.uri === want),
-		stale: mine.filter((w) => w.topic === topic && w.uri !== want).map((w) => w.id)
-	}));
-}
-
-/** Create missing subscriptions for this deployment's URL; drop ones with an old token. */
-export async function registerWebhooks(origin: string) {
-	if (!webhookToken()) throw new Error('BACK_IN_STOCK_SECRET is not set');
-	if (!origin.startsWith('https://')) throw new Error('Webhooks need the deployed https URL');
-	for (const s of await webhookStatus(origin)) {
-		for (const id of s.stale)
-			await shopifyGql(
-				`mutation ($id: ID!) { webhookSubscriptionDelete(id: $id) { userErrors { message } } }`,
-				{ id }
-			);
-		if (s.ok) continue;
-		const res = await shopifyGql<{
-			webhookSubscriptionCreate: { userErrors: { message: string }[] };
-		}>(
-			`mutation ($topic: WebhookSubscriptionTopic!, $sub: WebhookSubscriptionInput!) {
-				webhookSubscriptionCreate(topic: $topic, webhookSubscription: $sub) { userErrors { message } }
-			}`,
-			{ topic: s.topic, sub: { uri: webhookUrl(origin), format: 'JSON' } }
-		);
-		const err = res.webhookSubscriptionCreate.userErrors[0];
-		if (err) throw new Error(`${s.topic}: ${err.message}`);
-	}
+	return sendFor(await variantsInfo([variantId]));
 }

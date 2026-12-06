@@ -9,12 +9,9 @@ export const handle: Handle = async ({ event, resolve }) => {
 	const path = event.url.pathname;
 	event.locals.authed = isValidSession(event.cookies.get(SESSION_COOKIE));
 
-	// These authenticate inside the route: cron (CRON_SECRET), storefront back-in-stock calls
-	// (BACK_IN_STOCK_SECRET) and Shopify webhooks (signed URL token).
-	const isCron =
-		path.startsWith('/api/cron/') ||
-		path.startsWith('/api/back-in-stock') ||
-		path.startsWith('/api/webhooks/');
+	// These authenticate inside the route: cron (CRON_SECRET) and storefront back-in-stock
+	// calls (BACK_IN_STOCK_SECRET).
+	const isCron = path.startsWith('/api/cron/') || path.startsWith('/api/back-in-stock');
 
 	if (!event.locals.authed && !isCron && !PUBLIC_PATHS.includes(path)) {
 		if (path.startsWith('/api/')) return new Response('Unauthorized', { status: 401 });
