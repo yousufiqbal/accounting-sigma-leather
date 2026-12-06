@@ -496,3 +496,50 @@ export const restockItems = sqliteTable(
 	},
 	(t) => [index('restock_items_session_idx').on(t.sessionId, t.position)]
 );
+
+// ─── Back in stock ─────────────────────────────────────────────────────────────
+// Storefront "Email me when available" sign-ups, one row per email + variant.
+// waiting → sending (claimed by one sender, so a repeated webhook can't email twice)
+// → notified | failed (back to waiting on retry) · unsubscribed.
+
+export const backInStockRequests = sqliteTable(
+	'back_in_stock_requests',
+	{
+		id: id(),
+		email: text('email').notNull(), // lower-cased
+		variantId: text('variant_id').notNull(), // shopify variant id (numeric part)
+		productId: text('product_id').notNull(),
+		productHandle: text('product_handle').notNull(),
+		productTitle: text('product_title').notNull(),
+		variantTitle: text('variant_title'),
+		imageUrl: text('image_url'),
+		pricePaisa: integer('price_paisa'),
+		/** Marketing consent as given on the form (checkbox), with the exact wording shown. */
+		marketingConsent: integer('marketing_consent', { mode: 'boolean' }).notNull().default(false),
+		consentText: text('consent_text'),
+		/** Result of adding the email to Shopify email marketing: subscribed | already | failed | null (no consent). */
+		shopifyConsent: text('shopify_consent'),
+		status: text('status', {
+			enum: ['waiting', 'sending', 'notified', 'failed', 'unsubscribed']
+		})
+			.notNull()
+			.default('waiting'),
+		/** Secret for the unsubscribe link in the email. */
+		token: text('token')
+			.notNull()
+			.$defaultFn(() => crypto.randomUUID().replaceAll('-', '')),
+		createdAt: createdAt(),
+		claimedAt: text('claimed_at'),
+		notifiedAt: text('notified_at'),
+		emailId: text('email_id'), // Resend id
+		error: text('error')
+	},
+	(t) => [
+		index('bis_variant_status_idx').on(t.variantId, t.status),
+		index('bis_email_idx').on(t.email),
+		uniqueIndex('bis_token_idx').on(t.token),
+		uniqueIndex('bis_waiting_uq')
+			.on(t.email, t.variantId)
+			.where(sql`status in ('waiting', 'sending')`)
+	]
+);

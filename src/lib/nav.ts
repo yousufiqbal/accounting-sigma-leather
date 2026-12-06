@@ -9,6 +9,7 @@ import PackageSearch from '@lucide/svelte/icons/package-search';
 import Receipt from '@lucide/svelte/icons/receipt';
 import Tag from '@lucide/svelte/icons/tag';
 import Settings from '@lucide/svelte/icons/settings';
+import BellRing from '@lucide/svelte/icons/bell-ring';
 
 /** `badge` = key into the layout's attention counts. */
 export const nav = [
@@ -20,6 +21,7 @@ export const nav = [
 	{ href: '/inventory', label: 'Inventory', icon: Boxes, badge: 'inventory' },
 	{ href: '/pricing', label: 'Pricing', icon: Tag },
 	{ href: '/restock', label: 'Restock', icon: PackageSearch },
+	{ href: '/back-in-stock', label: 'Back in stock', icon: BellRing },
 	{ href: '/purchases', label: 'Purchases', icon: PackagePlus },
 	{ href: '/expenses', label: 'Expenses', icon: Receipt }
 ] as const;
