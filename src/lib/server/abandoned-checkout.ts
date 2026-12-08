@@ -9,6 +9,8 @@
  *    page → `sendReminders()`: rows idle for REMIND_AFTER_MS (and not older than GIVE_UP_MS) are
  *    claimed atomically, checked against Shopify (ordered another way? → recovered), and get
  *    one reminder email with a link that restores their cart.
+ * 3. Same cron: checkouts idle for EXPIRE_AFTER_MS are marked `expired`, so the follow-up list
+ *    stays short. A shopper who comes back to an expired checkout reopens it.
  */
 import { and, eq, inArray, lt, gt, or, isNotNull, sql } from 'drizzle-orm';
 import { RESEND_API_KEY, STOREFRONT_URL } from '$app/env/private';
@@ -27,6 +29,10 @@ export const REMIND_AFTER_MS = 60 * 60 * 1000;
 /** …but not about checkouts older than this. */
 const GIVE_UP_MS = 3 * 24 * 60 * 60 * 1000;
 const STALE_CLAIM_MS = 10 * 60 * 1000;
+/** Idle this long (still not ordered) → expired. */
+export const EXPIRE_AFTER_MS = 7 * 24 * 60 * 60 * 1000;
+/** Still waiting on us or the shopper. */
+export const OPEN_STATUSES = ['open', 'sending', 'reminded', 'failed'] as const;
 
 const storeUrl = () => (STOREFRONT_URL || 'https://sigmaleather.pk').replace(/\/$/, '');
 
@@ -109,9 +115,10 @@ export async function receive(body: Record<string, unknown>): Promise<{ ok: bool
 		.values({ token, ...values })
 		.onConflictDoUpdate({
 			target: t.token,
-			set: values,
+			// back on an expired checkout → open again
+			set: { ...values, status: sql`case when ${t.status} = 'expired' then 'open' else ${t.status} end` },
 			// a recovered / dismissed checkout stays as it is
-			setWhere: sql`${t.status} in ('open', 'reminded', 'failed')`
+			setWhere: sql`${t.status} in ('open', 'reminded', 'failed', 'expired')`
 		});
 	return { ok: true };
 }
@@ -149,7 +156,7 @@ const esc = (s: string) =>
 const rs = (paisa: number) => `Rs. ${Math.round(paisa / 100).toLocaleString('en-PK')}`;
 const sized = (url: string, w: number) => `${url}${url.includes('?') ? '&' : '?'}width=${w}`;
 
-export const withUtm = (url: string, medium: 'email' | 'whatsapp') =>
+export const withUtm = (url: string, medium: 'email') =>
 	`${url}${url.includes('?') ? '&' : '?'}utm_source=abandoned-checkout&utm_medium=${medium}`;
 
 export function renderReminder(row: Row) {
@@ -297,6 +304,37 @@ export function sendReminders(): Promise<ReminderResult> {
 			or(eq(t.status, 'open'), and(eq(t.status, 'sending'), lt(t.claimedAt, stale)))
 		)
 	);
+}
+
+/** Idle for a week and still not ordered → expired. Returns how many. */
+export async function expireStale(): Promise<number> {
+	const cutoff = new Date(Date.now() - EXPIRE_AFTER_MS).toISOString();
+	const rows = await db
+		.update(t)
+		.set({ status: 'expired' })
+		.where(and(inArray(t.status, ['open', 'reminded', 'failed']), lt(t.updatedAt, cutoff)))
+		.returning({ id: t.id });
+	return rows.length;
+}
+
+/** "Check Shopify now": did any of these checkouts' shoppers order another way? */
+export async function checkOrdered(ids: string[]): Promise<{ checked: number; recovered: string[] }> {
+	if (!ids.length) return { checked: 0, recovered: [] };
+	const rows = await db
+		.select()
+		.from(t)
+		.where(and(inArray(t.id, ids), inArray(t.status, [...OPEN_STATUSES, 'expired'])));
+	const recovered: string[] = [];
+	for (const row of rows) {
+		const order = await orderedSince(row);
+		if (!order) continue;
+		await db
+			.update(t)
+			.set({ status: 'recovered', orderName: order, recoveredAt: new Date().toISOString() })
+			.where(eq(t.id, row.id));
+		recovered.push(order);
+	}
+	return { checked: rows.length, recovered: [...new Set(recovered)] };
 }
 
 /** "Email now" on one row, whatever its age (still checks Shopify for an order first). */

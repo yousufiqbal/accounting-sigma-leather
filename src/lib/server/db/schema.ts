@@ -571,7 +571,7 @@ export const abandonedCheckouts = sqliteTable(
 		itemCount: integer('item_count').notNull().default(0),
 		totalPaisa: integer('total_paisa').notNull().default(0),
 		status: text('status', {
-			enum: ['open', 'sending', 'reminded', 'recovered', 'dismissed', 'failed']
+			enum: ['open', 'sending', 'reminded', 'recovered', 'dismissed', 'expired', 'failed']
 		})
 			.notNull()
 			.default('open'),
@@ -583,7 +583,9 @@ export const abandonedCheckouts = sqliteTable(
 		recoveredAt: text('recovered_at'),
 		orderName: text('order_name'),
 		emailId: text('email_id'), // Resend id
-		error: text('error')
+		error: text('error'),
+		/** Free-text note from the team (what the customer said, etc.). */
+		note: text('note')
 	},
 	(t) => [
 		uniqueIndex('ac_token_idx').on(t.token),
