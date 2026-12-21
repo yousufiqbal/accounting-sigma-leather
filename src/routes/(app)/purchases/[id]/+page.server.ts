@@ -11,32 +11,13 @@ import {
 } from '#lib/server/stock.js';
 import { purchaseVariantIds, syncExpectedArrival } from '#lib/server/expected-arrival.js';
 import { getLead } from '#lib/server/restock.js';
+import { newestFirst } from '#lib/server/line-order.js';
+import { unprintable } from '#lib/server/packing-list.js';
 import { getPricingSettings, suggestedPrice } from '#lib/server/pricing.js';
 import type { Actions, PageServerLoad } from './$types';
 
 const v = schema.variants;
 const bi = schema.batchItems;
-
-/**
- * Items as listed on the purchase: the product added most recently first; a product's variants
- * stay together in Shopify order. `lines` arrive in the order they were added.
- */
-function newestFirst<
-	L extends {
-		variantId: string;
-		variant: { productId: string; position: number | null; variantTitle: string | null } | null;
-	}
->(lines: L[]): L[] {
-	const pid = (l: L) => l.variant?.productId ?? l.variantId;
-	const lastAdded = new Map<string, number>();
-	lines.forEach((l, i) => lastAdded.set(pid(l), i));
-	return [...lines].sort(
-		(a, c) =>
-			lastAdded.get(pid(c))! - lastAdded.get(pid(a))! ||
-			(a.variant?.position ?? 999999) - (c.variant?.position ?? 999999) ||
-			(a.variant?.variantTitle ?? '').localeCompare(c.variant?.variantTitle ?? '')
-	);
-}
 
 export const load: PageServerLoad = async ({ params }) => {
 	const b = await loadBatch(params.id);
@@ -103,7 +84,15 @@ export const load: PageServerLoad = async ({ params }) => {
 		.where(sql`${schema.importBatches.cardFeeUsdRateX10000} > 0`)
 		.orderBy(desc(sql`coalesce(${schema.importBatches.paidOn}, ${schema.importBatches.createdAt})`))
 		.limit(1);
+	/** The shipping mark rarely changes: pre-fill the last one used. */
+	const [lastMark] = await db
+		.select({ mark: schema.importBatches.shippingMark })
+		.from(schema.importBatches)
+		.where(sql`${schema.importBatches.shippingMark} is not null`)
+		.orderBy(desc(sql`coalesce(${schema.importBatches.paidOn}, ${schema.importBatches.createdAt})`))
+		.limit(1);
 	return {
+		lastShippingMark: lastMark?.mark ?? null,
 		lastUsdRate: lastFee?.rate ?? null,
 		corrections,
 		lead: await getLead(),
@@ -250,6 +239,30 @@ export const actions: Actions = {
 			.where(eq(schema.importBatches.id, params.id));
 		if (batch.status === 'paid') await syncExpectedArrival(await purchaseVariantIds(params.id));
 		return { saved: 'Saved.' };
+	},
+
+	/** Tracking ID and shipping mark for the packing list. Allowed at any stage: no cost or stock. */
+	packing: async ({ params, request }) => {
+		const f = await request.formData();
+		const clean = (k: string) =>
+			String(f.get(k) ?? '')
+				.replace(/\s+/g, ' ')
+				.trim();
+		const trackingId = clean('trackingId');
+		const shippingMark = clean('shippingMark');
+		for (const [label, value] of [
+			['Tracking ID', trackingId],
+			['Shipping mark', shippingMark]
+		]) {
+			if (value.length > 200) return fail(400, { error: `${label} is too long (200 max).` });
+			const bad = await unprintable(value);
+			if (bad) return fail(400, { error: `${label}: the PDF can't print “${bad}”.` });
+		}
+		await db
+			.update(schema.importBatches)
+			.set({ trackingId: trackingId || null, shippingMark: shippingMark || null })
+			.where(eq(schema.importBatches.id, params.id));
+		return { ok: true };
 	},
 
 	/** Shipment transport: billed box weight (kg) × rate, or one fixed bill. */

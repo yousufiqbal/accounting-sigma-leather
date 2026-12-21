@@ -8,6 +8,7 @@
 	import { beforeNavigate, goto, invalidateAll } from '$app/navigation';
 	import { tick } from 'svelte';
 	import ArrowLeft from '@lucide/svelte/icons/arrow-left';
+	import FileDown from '@lucide/svelte/icons/file-down';
 	import Trash from '@lucide/svelte/icons/trash-2';
 	import Pencil from '@lucide/svelte/icons/pencil';
 	import CircleCheck from '@lucide/svelte/icons/circle-check';
@@ -365,6 +366,53 @@
 		});
 		return deserialize(await res.text());
 	}
+	/** Packing list: tracking ID and shipping mark are saved on the purchase, then the PDF downloads. */
+	let packOpen = $state(false);
+	let packTracking = $state('');
+	let packMark = $state('');
+	let packError = $state('');
+	function openPacking() {
+		if (dirty) {
+			// The PDF uses what's saved.
+			notice({
+				title: 'Unsaved item changes',
+				description: 'Save or discard your item changes first, so the packing list is right.'
+			});
+			return;
+		}
+		packTracking = b.trackingId ?? '';
+		packMark = b.shippingMark ?? data.lastShippingMark ?? '';
+		packError = '';
+		packOpen = true;
+	}
+	async function exportPacking(ev: SubmitEvent) {
+		ev.preventDefault();
+		busy = 'packing';
+		packError = '';
+		try {
+			const fd = new FormData();
+			fd.set('trackingId', packTracking);
+			fd.set('shippingMark', packMark);
+			const r = await post('packing', fd);
+			if (r.type !== 'success') {
+				packError =
+					r.type === 'failure' ? String(r.data?.error ?? 'Not saved.') : 'Not saved. Try again.';
+				return;
+			}
+			const a = document.createElement('a');
+			a.href = `/purchases/${b.id}/packing-list.pdf`;
+			a.download = '';
+			document.body.append(a);
+			a.click();
+			a.remove();
+			packOpen = false;
+			await invalidateAll();
+		} catch {
+			packError = 'Not saved. Check your connection and try again.';
+		} finally {
+			busy = null;
+		}
+	}
 	async function reviewCorrection() {
 		busy = 'preview';
 		try {
@@ -500,6 +548,13 @@
 					/>{/if}
 			</h1>
 		</div>
+		{#if data.lines.length}
+			<Button
+				variant="outline"
+				title="PDF for the supplier: items, quantities and weights — no prices"
+				onclick={openPacking}><FileDown /> Export packing slip</Button
+			>
+		{/if}
 		{#if retrying}
 			<form
 				method="POST"
@@ -1283,6 +1338,34 @@
 			</div>
 		{/if}
 	{/snippet}
+
+	<Dialog.Root bind:open={packOpen}>
+		<Dialog.Content class="sm:max-w-md">
+			<Dialog.Header>
+				<Dialog.Title>Export packing slip</Dialog.Title>
+				<Dialog.Description>
+					Both are optional and print at the top of the PDF. Empty ones are left out.
+				</Dialog.Description>
+			</Dialog.Header>
+			<form class="grid gap-4" onsubmit={exportPacking}>
+				<div class="grid gap-1.5">
+					<Label for="packTracking">Tracking ID</Label>
+					<Input id="packTracking" bind:value={packTracking} maxlength={200} autocomplete="off" />
+				</div>
+				<div class="grid gap-1.5">
+					<Label for="packMark">Shipping mark</Label>
+					<Input id="packMark" bind:value={packMark} maxlength={200} autocomplete="off" />
+				</div>
+				{#if packError}<p class="text-sm text-danger" role="alert">{packError}</p>{/if}
+				<Dialog.Footer>
+					<Button type="button" variant="ghost" onclick={() => (packOpen = false)}>Cancel</Button>
+					<Button type="submit" disabled={!!busy}
+						><FileDown /> {busy === 'packing' ? 'Exporting…' : 'Download PDF'}</Button
+					>
+				</Dialog.Footer>
+			</form>
+		</Dialog.Content>
+	</Dialog.Root>
 
 	<Dialog.Root bind:open={arriveOpen}>
 		<Dialog.Content class="sm:max-w-xl">

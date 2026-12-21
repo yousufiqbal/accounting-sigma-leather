@@ -116,6 +116,9 @@ export const importBatches = sqliteTable('import_batches', {
 	cardFeeUsdCents: integer('card_fee_usd_cents'),
 	/** PKR per 1 USD × 10^4 for the card fee. */
 	cardFeeUsdRateX10000: integer('card_fee_usd_rate_x10000'),
+	/** Printed on the supplier's packing list: courier tracking ID(s) and the forwarder's mark. */
+	trackingId: text('tracking_id'),
+	shippingMark: text('shipping_mark'),
 	/** Days from "ordered on" (paid_on) to expected arrival; drives the shop's "expected back" date. */
 	expectedDays: integer('expected_days'),
 	status: text('status', { enum: ['draft', 'paid', 'landing', 'landed'] })
