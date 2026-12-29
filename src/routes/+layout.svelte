@@ -12,5 +12,5 @@
 </svelte:head>
 
 <ModeWatcher />
-<Toaster richColors position="bottom-right" closeButton />
+<Toaster position="bottom-right" closeButton />
 {@render children()}

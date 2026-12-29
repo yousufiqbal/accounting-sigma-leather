@@ -198,3 +198,77 @@
 		box-shadow: inset 0 -1px 0 var(--border);
 	}
 }
+
+/*
+ * Toasts (ui/sonner): a popover card with the status color only on the icon chip, and the close
+ * button inside on the right. The doubled class outranks svelte-sonner's own styles in both themes.
+ */
+.toaster.toaster[data-sonner-toaster] {
+	font-family: var(--font-sans);
+}
+.toaster.toaster [data-sonner-toast][data-styled='true'] {
+	--toast-tone: var(--muted-foreground);
+	--toast-tone-soft: var(--muted);
+	gap: 0.75rem;
+	padding: 0.75rem;
+	border-radius: calc(var(--radius) + 4px);
+	box-shadow:
+		0 10px 24px -6px rgb(0 0 0 / 0.14),
+		0 2px 6px -2px rgb(0 0 0 / 0.08);
+}
+.toaster.toaster [data-sonner-toast][data-type='success'] {
+	--toast-tone: var(--success);
+	--toast-tone-soft: var(--success-soft);
+}
+.toaster.toaster [data-sonner-toast][data-type='error'] {
+	--toast-tone: var(--danger);
+	--toast-tone-soft: var(--danger-soft);
+}
+.toaster.toaster [data-sonner-toast][data-type='warning'] {
+	--toast-tone: var(--warning);
+	--toast-tone-soft: var(--warning-soft);
+}
+.toaster.toaster [data-sonner-toast][data-type='info'] {
+	--toast-tone: var(--info);
+	--toast-tone-soft: var(--info-soft);
+}
+.toaster.toaster [data-sonner-toast][data-styled='true']:focus-visible,
+.toaster.toaster [data-sonner-toast][data-styled='true'] [data-close-button]:focus-visible {
+	box-shadow: 0 0 0 2px var(--ring);
+}
+.toaster.toaster [data-sonner-toast][data-styled='true'] [data-icon] {
+	align-self: flex-start;
+	justify-content: center;
+	width: 1.75rem;
+	height: 1.75rem;
+	margin: 0;
+	border-radius: var(--radius);
+	background: var(--toast-tone-soft);
+	color: var(--toast-tone);
+}
+.toaster.toaster [data-sonner-toast][data-styled='true'] [data-icon] svg {
+	margin: 0;
+}
+.toaster.toaster [data-sonner-toast][data-styled='true'] [data-title] {
+	line-height: 1.45;
+}
+.toaster.toaster [data-sonner-toast][data-styled='true'] [data-description] {
+	color: var(--muted-foreground);
+}
+.toaster.toaster [data-sonner-toast][data-styled='true'] [data-close-button] {
+	position: static;
+	order: 1;
+	flex-shrink: 0;
+	align-self: flex-start;
+	width: 1.75rem;
+	height: 1.75rem;
+	transform: none;
+	border: 0;
+	border-radius: calc(var(--radius) - 2px);
+	background: transparent;
+	color: var(--muted-foreground);
+}
+.toaster.toaster [data-sonner-toast][data-styled='true'] [data-close-button]:hover {
+	background: var(--accent);
+	color: var(--accent-foreground);
+}
