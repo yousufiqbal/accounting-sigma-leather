@@ -20,6 +20,7 @@
 	import { Button } from '#lib/components/ui/button/index.js';
 	import { Input } from '#lib/components/ui/input/index.js';
 	import Thumb from '#lib/components/app/thumb.svelte';
+	import { lightbox } from '#lib/lightbox.svelte.js';
 	import type { PageProps } from './$types';
 
 	let { data }: PageProps = $props();
@@ -131,7 +132,24 @@
 		if (i !== data.index) navTo(i);
 	}
 
+	/** Whether the keyboard focus was last moved with Tab rather than a click. */
+	let tabbed = false;
+	/**
+	 * Enter means "next product" wherever the focus is, including on a button just clicked (+, −).
+	 * Exceptions: open menus and dialogs, other text fields, and controls reached with Tab.
+	 */
+	function enterGoesNext(e: KeyboardEvent): boolean {
+		if (e.defaultPrevented || e.isComposing || e.ctrlKey || e.metaKey || e.altKey) return false;
+		if (jumpOpen || lightbox.open) return false;
+		const t = e.target;
+		if (!(t instanceof Element)) return true;
+		if (t instanceof HTMLInputElement) return t.name.startsWith('qty_');
+		if (t.closest('[role="dialog"], [role="alertdialog"], [role="menu"]')) return false;
+		return !(tabbed && t.closest('a, button'));
+	}
+
 	function onkeydown(e: KeyboardEvent) {
+		if (e.key === 'Tab') tabbed = true;
 		// Tab goes straight to the next quantity (Shift+Tab: previous), skipping pictures and buttons.
 		if (
 			e.key === 'Tab' &&
@@ -149,12 +167,10 @@
 			}
 			return;
 		}
-		if (
-			e.key === 'Enter' &&
-			e.target instanceof HTMLInputElement &&
-			e.target.name.startsWith('qty_')
-		) {
+		if (e.key === 'Enter' && enterGoesNext(e)) {
 			e.preventDefault();
+			// Holding Enter must not run through products, marking each one done.
+			if (e.repeat || saving) return;
 			if (data.nextIndex !== null) navTo(data.nextIndex, true);
 			else finish();
 			return;
@@ -201,6 +217,7 @@
 
 <svelte:window
 	{onkeydown}
+	onpointerdown={() => (tabbed = false)}
 	onclick={() => {
 		if (jumpOpen) jumpOpen = false;
 	}}
