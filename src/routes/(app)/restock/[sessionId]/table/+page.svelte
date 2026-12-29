@@ -184,8 +184,11 @@
 		<td
 			class={[
 				'num px-2 py-2 text-center',
-				r.stock?.incoming ? 'font-semibold' : 'text-muted-foreground'
-			]}>{r.stock?.incoming ?? '—'}</td
+				r.stock?.incoming
+					? 'bg-warning-soft font-semibold text-warning'
+					: 'text-muted-foreground'
+			]}
+			title="On purchases not arrived yet">{r.stock?.incoming ?? '—'}</td
 		>
 		<td
 			class={[

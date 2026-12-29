@@ -358,7 +358,10 @@
 									<div class="num text-sm font-semibold">{v.sales90}</div>
 								</div>
 								<div
-									class="w-14 rounded-lg border px-1 py-1.5"
+									class={[
+										'w-14 rounded-lg border px-1 py-1.5',
+										v.stock?.incoming && 'border-warning/50 bg-warning-soft text-warning'
+									]}
 									title="On purchases not arrived yet"
 								>
 									<div class="text-[10px] text-muted-foreground uppercase lg:hidden">Incoming</div>
