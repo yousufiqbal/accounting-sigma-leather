@@ -12,17 +12,15 @@ export const load: LayoutServerLoad = async ({ url }) => {
 				where conflict_note is not null
 					or (order_id is null and match_status = 'unmatched' and status != 'cancelled')) as couriers,
 			(select count(*) from stock_movements where type = 'variance' and reason is null) as inventory,
-			(select json_extract(value, '$') from settings where key = 'sync:last') as lastSync,
-			(select max(created_at) from import_files where courier = 'dex') as lastDex`)) as {
+			(select json_extract(value, '$') from settings where key = 'sync:last') as lastSync`)) as {
 		couriers: number;
 		inventory: number;
 		lastSync: string | null;
-		lastDex: string | null;
 	}[];
 	return {
 		month: monthFromUrl(url),
 		email: ADMIN_EMAIL,
 		attention: { couriers: counts.couriers, inventory: counts.inventory },
-		sync: { last: counts.lastSync, lastDex: counts.lastDex }
+		sync: { last: counts.lastSync }
 	};
 };

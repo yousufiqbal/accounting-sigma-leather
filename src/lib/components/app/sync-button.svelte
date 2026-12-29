@@ -8,10 +8,9 @@
 	import { Button } from '#lib/components/ui/button/index.js';
 	import { sync } from '#lib/sync.svelte.js';
 
-	let { last, lastDex }: { last: string | null; lastDex: string | null } = $props();
+	let { last }: { last: string | null } = $props();
 
 	const AUTO_AFTER_MS = 30 * 60_000;
-	const DEX_STALE_DAYS = 7;
 
 	let open = $state(false);
 	let root = $state<HTMLDivElement>();
@@ -39,8 +38,6 @@
 		if (h < 48) return `${h}h ago`;
 		return `${Math.round(h / 24)} days ago`;
 	}
-	const dexDays = $derived(lastDex ? Math.floor((now - Date.parse(lastDex)) / 86_400_000) : null);
-	const dexStale = $derived(dexDays === null || dexDays >= DEX_STALE_DAYS);
 	const failed = $derived(!sync.running && sync.steps.some((s) => s.status === 'failed'));
 </script>
 
@@ -66,10 +63,7 @@
 		<span class="hidden sm:inline">
 			{#if sync.running}Syncing…{:else}Synced {ago(sync.finishedAt ?? last)}{/if}
 		</span>
-		{#if failed}<TriangleAlert class="text-danger" />{:else if dexStale}<span
-				class="size-1.5 rounded-full bg-warning"
-				title="DEX file not imported recently"
-			></span>{/if}
+		{#if failed}<TriangleAlert class="text-danger" />{/if}
 	</Button>
 
 	{#if open}
@@ -107,18 +101,6 @@
 					</li>
 				{/each}
 			</ul>
-			{#if dexStale}
-				<a
-					href="/couriers"
-					onclick={() => (open = false)}
-					class="mt-3 flex items-start gap-2 rounded-md bg-warning-soft p-2 text-xs text-warning hover:underline"
-				>
-					<TriangleAlert class="mt-0.5 size-3.5 shrink-0" />
-					{dexDays === null
-						? 'No DEX file imported yet. DEX has no live connection — import its statement on Couriers.'
-						: `DEX file last imported ${dexDays} days ago — import the latest statement on Couriers.`}
-				</a>
-			{/if}
 		</div>
 	{/if}
 </div>

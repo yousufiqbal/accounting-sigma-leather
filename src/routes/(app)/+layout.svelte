@@ -248,7 +248,7 @@
 		>
 			<Sidebar.Trigger class="-ml-1 text-muted-foreground" />
 			<div class="ml-auto">
-				<SyncButton last={data.sync.last} lastDex={data.sync.lastDex} />
+				<SyncButton last={data.sync.last} />
 			</div>
 			{#if usesMonth}
 				<div class="flex items-center rounded-lg border bg-card p-0.5 shadow-xs">

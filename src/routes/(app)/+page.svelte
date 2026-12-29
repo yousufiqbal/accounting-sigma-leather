@@ -14,10 +14,6 @@
 	let { data }: PageProps = $props();
 	const c = $derived(data.current);
 
-	const DEX_STALE_DAYS = 7;
-	const dexDays = $derived(
-		data.sync.lastDex ? Math.floor((Date.now() - Date.parse(data.sync.lastDex)) / 86_400_000) : null
-	);
 	/** Things only the owner can fix, each linking to where it's done. */
 	const todo = $derived(
 		[
@@ -40,13 +36,6 @@
 			data.todo.noCourierData && {
 				text: `${data.todo.noCourierData} shipped order${data.todo.noCourierData === 1 ? '' : 's'} with no courier data`,
 				href: '/orders?view=nocourier'
-			},
-			(dexDays === null || dexDays >= DEX_STALE_DAYS) && {
-				text:
-					dexDays === null
-						? 'No DEX statement imported yet'
-						: `DEX statement last imported ${dexDays} days ago`,
-				href: '/couriers'
 			},
 			data.todo.noExpenses.length && {
 				text: `No expenses entered for ${data.todo.noExpenses.map(monthLabel).join(', ')}`,

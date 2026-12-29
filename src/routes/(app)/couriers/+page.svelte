@@ -338,7 +338,7 @@
 					{:else}
 						<Table.Row>
 							<Table.Cell colspan={9} class="py-10 text-center text-muted-foreground">
-								No parcels here. Sync PostEx or import a DEX statement.
+								No parcels here. Sync PostEx or import a courier file.
 							</Table.Cell>
 						</Table.Row>
 					{/each}
